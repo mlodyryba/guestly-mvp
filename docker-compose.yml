@@ -1,0 +1,84 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: guestly-postgres
+    environment:
+      POSTGRES_USER: guestly
+      POSTGRES_PASSWORD: guestly_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U guestly"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: guestly-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: guestly
+      RABBITMQ_DEFAULT_PASS: guestly_password
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  booking-service:
+    build: ./booking-service
+    container_name: guestly-booking-service
+    environment:
+      DATABASE_URL: postgresql+psycopg2://guestly:guestly_password@postgres:5432/booking_db
+      RABBITMQ_URL: amqp://guestly:guestly_password@rabbitmq:5672/%2F
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  resource-forecast-service:
+    build: ./resource-forecast-service
+    container_name: guestly-resource-forecast-service
+    environment:
+      DATABASE_URL: postgresql+psycopg2://guestly:guestly_password@postgres:5432/forecast_db
+      RABBITMQ_URL: amqp://guestly:guestly_password@rabbitmq:5672/%2F
+    ports:
+      - "8002:8002"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  api-gateway:
+    image: nginx:1.27-alpine
+    container_name: guestly-api-gateway
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - booking-service
+      - resource-forecast-service
+
+  frontend:
+    build: ./frontend
+    container_name: guestly-web-app
+    ports:
+      - "3000:80"
+    depends_on:
+      - api-gateway
+
+volumes:
+  postgres_data:
